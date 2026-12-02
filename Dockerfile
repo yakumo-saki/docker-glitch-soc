@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1.18
+# syntax=docker/dockerfile:1.28
 
 # START CONFIG ARGS ------------------------------
 
-ARG NODE_VERSION="krypton-trixie-slim"
+ARG NODE_VERSION="26-trixie-slim"
 ARG RUBY_YJIT_ENABLE="1"
 
 # Resulting version string is vX.X.X-MASTODON_VERSION_PRERELEASE+MASTODON_VERSION_METADATA
@@ -18,7 +18,7 @@ ARG SOURCE_COMMIT="!!!!!!REPLACE_SOURCE_COMMIT!!!!!!"
 
 
 # get ruby from moritzheiber's jemalloc image
-FROM ghcr.io/moritzheiber/ruby-jemalloc:4.0.9-slim AS ruby
+FROM ghcr.io/moritzheiber/ruby-jemalloc:4.0.10-slim AS ruby
 
 # -------------------------------------------
 # build webpack and assets
@@ -34,22 +34,115 @@ ENV DEBIAN_FRONTEND="noninteractive" \
 SHELL ["/bin/bash", "-o", "pipefail", "-o", "errexit", "-c"]
 
 WORKDIR /opt/mastodon
-COPY ./mastodon/Gemfile* ./mastodon/package.json ./mastodon/yarn.lock /opt/mastodon/
+COPY ./mastodon/Gemfile* ./mastodon/.ruby-version ./mastodon/package.json ./mastodon/yarn.lock /opt/mastodon/
+COPY ./mastodon/.yarn/ /opt/mastodon/.yarn/
+COPY ./mastodon/.yarnrc.yml /opt/mastodon/.yarnrc.yml
 
 # hadolint ignore=DL3008
 RUN <<EOF
 set -e
 apt-get update
+# need install due to diff of base image
 apt-get install -y --no-install-recommends \
-    build-essential ca-certificates git g++ gcc libidn11-dev libpq-dev \
-    libjemalloc-dev libgdbm-dev libreadline8 python3 \
-    shared-mime-info zlib1g-dev autoconf automake cmake libglib2.0-dev \
-    libgmp-dev libicu-dev libidn-dev libssl-dev libtool libyaml-dev meson \
-    nasm pkg-config xz-utils libcgif-dev libexif-dev libexpat1-dev \
-    libgirepository1.0-dev libheif-dev libhwy-dev libimagequant-dev \
-    libjpeg62-turbo-dev liblcms2-dev libspng-dev libtiff-dev libwebp-dev \
-    libdav1d-dev liblzma-dev libmp3lame-dev libopus-dev libsnappy-dev \
-    libvorbis-dev libvpx-dev libx264-dev libx265-dev
+  git \
+  ca-certificates \
+  libjemalloc-dev
+
+# original mastodon install
+apt-get install -y --no-install-recommends \
+  curl \
+  file \
+  libjemalloc2 \
+  patchelf \
+  procps \
+  tini \
+  tzdata \
+  wget \
+  libexpat1 \
+  libglib2.0-0t64 \
+  libicu76 \
+  libidn12 \
+  libpq5 \
+  libreadline8t64 \
+  libssl3t64 \
+  libyaml-0-2 \
+  libcgif0 \
+  libexif12 \
+  libheif1 \
+  libhwy1t64 \
+  libimagequant0 \
+  libjpeg62-turbo \
+  liblcms2-2 \
+  libspng0 \
+  libtiff6 \
+  libwebp7 \
+  libwebpdemux2 \
+  libwebpmux3 \
+  libdav1d7 \
+  libmp3lame0 \
+  libopencore-amrnb0 \
+  libopencore-amrwb0 \
+  libopus0 \
+  libsnappy1v5 \
+  libtheora0 \
+  libvorbis0a \
+  libvorbisenc2 \
+  libvorbisfile3 \
+  libvpx9 \
+  libx264-164 \
+  libx265-215 \
+  ;
+
+# mastodon ruby container dependencies
+apt-get install -y --no-install-recommends \
+  autoconf \
+  automake \
+  build-essential \
+  libtool \
+  meson \
+  nasm \
+  pkg-config \
+  xz-utils \
+  libcgif-dev \
+  libexif-dev \
+  libexpat1-dev \
+  libgirepository1.0-dev \
+  libglib2.0-dev \
+  libheif-dev \
+  libhwy-dev \
+  libimagequant-dev \
+  libjpeg62-turbo-dev \
+  liblcms2-dev \
+  libspng-dev \
+  libtiff-dev \
+  libwebp-dev \
+  libdav1d-dev \
+  liblzma-dev \
+  libmp3lame-dev \
+  libopus-dev \
+  libsnappy-dev \
+  libvorbis-dev \
+  libvpx-dev \
+  libx264-dev \
+  libx265-dev \
+  ;
+  
+apt-get install -y --no-install-recommends \
+  build-essential \
+  git \
+  libgdbm-dev \
+  libgmp-dev \
+  libicu-dev \
+  libidn-dev \
+  libpq-dev \
+  libssl-dev \
+  libyaml-dev \
+  shared-mime-info \
+  zlib1g-dev \
+  ;
+
+  # remove cache
+  rm -rf /var/lib/apt/lists
 EOF
 
 RUN <<EOF
@@ -59,14 +152,19 @@ bundle config set --global frozen "true"
 bundle config set --global cache_all "false"
 bundle config set --local without 'development test'
 bundle config set silence_root_warning true
-bundle install -j"$(nproc)"
+bundle install -j"$(nproc)" || {
+  cat /opt/mastodon/vendor/bundle/ruby/4.0.0/extensions/x86_64-linux/4.0.0/bigdecimal-3.3.1/mkmf.log
+  exit 1
+}
 EOF
 
 RUN <<EOF
 set -e
+npm i -g corepack
 corepack enable
 yarn workspaces focus --all --production
 yarn install --network-timeout 600000
+yarn cache clean
 EOF
 
 # -------------------------------------------
@@ -233,6 +331,7 @@ WORKDIR /opt/mastodon
 
 RUN <<EOF
 set -e
+npm i -g corepack
 corepack enable
 corepack prepare --activate
 yarn workspaces focus --all --production
